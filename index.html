@@ -580,7 +580,8 @@ function loadBigMatchPredictions(force=false){
     const home=item.home, draw=item.draw, away=item.away;
     const probabilityColor = (value, label) => label === 'SERI' ? '#facc15' : value > 50 ? '#22c55e' : '#ef4444';
     const makeLabel = (value, label) => '<div class="bigmatch-inline-prob" style="color:'+probabilityColor(value,label)+'">'+value+'%<small>'+label+'</small></div>';
-    const row = target.previousElementSibling;
+    const previous = target.previousElementSibling;
+    const row = previous?.classList.contains('bigmatch-row') ? previous : previous?.previousElementSibling;
     if(row && row.classList.contains('bigmatch-row')){
       const teams = row.querySelectorAll('.bigmatch-team');
       const vs = row.querySelector('.bigmatch-vs');
