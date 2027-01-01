@@ -437,7 +437,7 @@ async function searchH2H(){
     if(!rows.length){$('h2hResults').innerHTML='<div class="empty">Belum ditemukan riwayat pertemuan untuk kedua tim.</div>';return;}
     $('h2hResults').innerHTML=rows.map(f=>`<div class="match"><div><div class="league">${safe(f.league?.name||'')}</div><div class="team">${safe(f.teams?.home?.name)}</div></div><div class="score">${f.goals?.home??'-'} : ${f.goals?.away??'-'}<span class="status">${safe(f.fixture?.date?new Date(f.fixture.date).toLocaleDateString('id-ID'):'')}</span></div><div class="team">${safe(f.teams?.away?.name)}</div></div>`).join('');
   }catch(e){
-    $('h2hResults').innerHTML=`<div class="empty error">Gagal mengambil H2H: ${safe(e.message)}<br>Periksa kuota API-Football.</div>`;
+    $('h2hResults').innerHTML=`<div class="empty error">Gagal mengambil H2H: ${safe(e.message)}<br>Periksa koneksi dan kuota KickoffAPI.</div>`;
   }
 }
 async function loadImageComments(galleryId){
