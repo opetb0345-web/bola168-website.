@@ -46,31 +46,39 @@ module.exports = async (req, res) => {
   }
 
   function normalizeFixture(item) {
-    const home = item.home || item.homeTeam || {};
-    const away = item.away || item.awayTeam || {};
-    const score = item.score || {};
-    const status = item.status || {};
+    // KickoffAPI v2 may return the fixture in a nested shape:
+    // { fixture, teams, goals, league }. Keep compatibility with flat v1-style rows.
+    const fixture = item.fixture || {};
+    const teams = item.teams || {};
+    const home = teams.home || item.home || item.homeTeam || {};
+    const away = teams.away || item.away || item.awayTeam || {};
+    const score = item.goals || item.score || {};
+    const status = fixture.status || item.status || {};
+    const date = fixture.date || item.date || null;
+    const fixtureId = fixture.id ?? item.id ?? null;
+    const homeName = typeof home === "string" ? home : (home.name || "Home");
+    const awayName = typeof away === "string" ? away : (away.name || "Away");
     return {
       fixture: {
-        id: item.id,
-        date: item.date || null,
-        timestamp: item.date ? Math.floor(new Date(item.date).getTime() / 1000) : null,
+        id: fixtureId,
+        date,
+        timestamp: date ? Math.floor(new Date(date).getTime() / 1000) : null,
         status: {
-          long: status.long || status.short || "",
-          short: status.short || "NS",
+          long: status.long || status.name || status.short || "",
+          short: status.short || status.code || item.statusShort || "NS",
           elapsed: status.elapsed ?? item.elapsed ?? null
         }
       },
       league: item.league || {},
       teams: {
-        home: { id: home.id, name: home.name || "Home", logo: home.logo || null },
-        away: { id: away.id, name: away.name || "Away", logo: away.logo || null }
+        home: { id: typeof home === "object" ? home.id : null, name: homeName, logo: typeof home === "object" ? (home.logo || null) : null },
+        away: { id: typeof away === "object" ? away.id : null, name: awayName, logo: typeof away === "object" ? (away.logo || null) : null }
       },
       goals: {
         home: score.home ?? item.goalsHome ?? null,
         away: score.away ?? item.goalsAway ?? null
       },
-      score: score
+      score
     };
   }
 
