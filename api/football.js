@@ -94,11 +94,14 @@ module.exports = async (req, res) => {
     }
 
     if (isH2H) {
+      // KickoffAPI v2 uses opaque tm_... IDs. Keep support for legacy numeric IDs.
+      // Underscores are allowed in opaque IDs; numeric validation uses the real digit class.
       const ids = String(q.h2h).split("-");
-      if (ids.length !== 2 || !ids.every(id => /^(?:tm_[A-Za-z0-9]+|\\d+)$/.test(id))) {
+      const validId = id => /^(?:tm_[A-Za-z0-9_]+|[0-9]+)$/.test(id);
+      if (ids.length !== 2 || !ids.every(validId) || ids[0] === ids[1]) {
         return res.status(400).json({ error: "Format H2H tidak valid. Pilih kedua klub dari hasil pencarian." });
       }
-      const body = await requestData("/headtohead", { h2h: q.h2h, limit: 5 });
+      const body = await requestData("/headtohead", { h2h: ids.join("-"), limit: 5 });
       const rows = getRows(body).map(normalizeFixture);
       return res.status(200).json({ results: rows.length, response: rows });
     }
