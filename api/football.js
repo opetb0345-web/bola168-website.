@@ -6,7 +6,7 @@ module.exports = async (req, res) => {
   const q = req.query || {};
   const isLive = q.live === "all";
   const isTeams = Boolean(q.teams);
-  const isH2H = Boolean(q.h2h);
+  const isH2H = Boolean(q.h2h || q.team1 || q.team2);
   const cacheSeconds = isTeams || isH2H ? 86400 : isLive ? 120 : q.next ? 900 : 1800;
   res.setHeader("Cache-Control", `public, s-maxage=${cacheSeconds}, stale-while-revalidate=${cacheSeconds * 2}`);
 
@@ -94,14 +94,25 @@ module.exports = async (req, res) => {
     }
 
     if (isH2H) {
-      // KickoffAPI v2 uses opaque tm_... IDs. Keep support for legacy numeric IDs.
-      // Underscores are allowed in opaque IDs; numeric validation uses the real digit class.
-      const ids = String(q.h2h).split("-");
-      const validId = id => /^(?:tm_[A-Za-z0-9_]+|[0-9]+)$/.test(id);
-      if (ids.length !== 2 || !ids.every(validId) || ids[0] === ids[1]) {
-        return res.status(400).json({ error: "Format H2H tidak valid. Pilih kedua klub dari hasil pencarian." });
+      // Prefer separate team1/team2 parameters so IDs are never split on a delimiter.
+      // Accept KickoffAPI native team IDs and legacy numeric IDs.
+      const validId = id => /^(?:tm_[A-Za-z0-9_-]+|[0-9]+)$/.test(String(id || ""));
+      const team1 = String(q.team1 || "").trim();
+      const team2 = String(q.team2 || "").trim();
+      let params;
+      if (team1 || team2) {
+        if (!validId(team1) || !validId(team2) || team1 === team2) {
+          return res.status(400).json({ error: "ID tim tidak valid. Pilih kedua klub dari hasil pencarian." });
+        }
+        params = { team1, team2, limit: 5 };
+      } else {
+        const ids = String(q.h2h || "").split("-");
+        if (ids.length !== 2 || !ids.every(validId) || ids[0] === ids[1]) {
+          return res.status(400).json({ error: "Format H2H tidak valid. Pilih kedua klub dari hasil pencarian." });
+        }
+        params = { h2h: ids.join("-"), limit: 5 };
       }
-      const body = await requestData("/headtohead", { h2h: ids.join("-"), limit: 5 });
+      const body = await requestData("/headtohead", params);
       const rows = getRows(body).map(normalizeFixture);
       return res.status(200).json({ results: rows.length, response: rows });
     }
