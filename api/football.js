@@ -39,6 +39,12 @@ module.exports = async (req, res) => {
     return body;
   }
 
+  function getRows(body) {
+    if (Array.isArray(body?.data)) return body.data;
+    if (Array.isArray(body?.response)) return body.response;
+    return [];
+  }
+
   function normalizeFixture(item) {
     const home = item.home || item.homeTeam || {};
     const away = item.away || item.awayTeam || {};
@@ -78,7 +84,7 @@ module.exports = async (req, res) => {
       // v2 /teams supports pagination but not a name-search parameter.
       // Fetch one cached catalogue page, then filter locally.
       const body = await requestData("/teams", { limit: 2000 });
-      const teams = (body.data || [])
+      const teams = getRows(body)
         .filter(team => String(team.name || "").toLocaleLowerCase().includes(term))
         .slice(0, 12)
         .map(team => ({
@@ -93,13 +99,13 @@ module.exports = async (req, res) => {
         return res.status(400).json({ error: "Format H2H tidak valid. Pilih kedua klub dari hasil pencarian." });
       }
       const body = await requestData("/headtohead", { h2h: q.h2h, limit: 5 });
-      const rows = (body.data || []).map(normalizeFixture);
+      const rows = getRows(body).map(normalizeFixture);
       return res.status(200).json({ results: rows.length, response: rows });
     }
 
     if (isLive) {
       const body = await requestData("/fixtures", { live: "all", limit: 200 });
-      const rows = (body.data || []).map(normalizeFixture);
+      const rows = getRows(body).map(normalizeFixture);
       return res.status(200).json({ results: rows.length, response: rows, meta: body.meta || {} });
     }
 
@@ -117,7 +123,7 @@ module.exports = async (req, res) => {
         to: to.toISOString().slice(0, 10),
         limit: 200
       });
-      const rows = (body.data || [])
+      const rows = getRows(body)
         .filter(item => ["NS", "TBD"].includes(item.status?.short))
         .map(normalizeFixture);
       return res.status(200).json({ get: "fixtures", results: rows.length, response: rows });
@@ -129,7 +135,7 @@ module.exports = async (req, res) => {
           timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit"
         }).format(new Date());
     const body = await requestData("/fixtures", { date, limit: 200 });
-    const rows = (body.data || []).map(normalizeFixture);
+    const rows = getRows(body).map(normalizeFixture);
     return res.status(200).json({ results: rows.length, response: rows, meta: body.meta || {} });
   } catch (error) {
     console.error("SPORT168 KickoffAPI error:", error.message, error.code || "");
