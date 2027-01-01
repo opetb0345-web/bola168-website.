@@ -96,7 +96,7 @@ module.exports = async (req, res) => {
         .filter(team => String(team.name || "").toLocaleLowerCase().includes(term))
         .slice(0, 12)
         .map(team => ({
-          team: { id: team.id, name: team.name, country: team.country || "" }
+          team: { id: team.id, name: team.name, country: team.country || "", logo: team.logo || null }
         }));
       return res.status(200).json({ results: teams.length, response: teams });
     }
