@@ -430,7 +430,7 @@ async function searchH2H(){
   if(a===b){$('h2hResults').innerHTML='<div class="empty error">Pilih dua tim yang berbeda.</div>';return;}
   $('h2hResults').innerHTML='<div class="empty">Mencari riwayat pertemuan…</div>';
   try{
-    const r=await fetch(`/api/football?h2h=${encodeURIComponent(a)}-${encodeURIComponent(b)}`);
+    const r=await fetch(`/api/football?team1=${encodeURIComponent(a)}&team2=${encodeURIComponent(b)}`);
     const j=await r.json();
     if(!r.ok||j.errors&&Object.keys(j.errors).length)throw new Error(JSON.stringify(j.errors||j));
     const rows=j.response||[];
