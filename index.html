@@ -458,6 +458,7 @@ async function searchH2H(){
     if(!r.ok||j.errors&&Object.keys(j.errors).length)throw new Error(JSON.stringify(j.errors||j));
     const seenFixtures=new Set();
     const rows=(j.response||[]).filter(f=>{const key=f.fixture?.id||[f.fixture?.date||'',f.teams?.home?.id||f.teams?.home?.name||'',f.teams?.away?.id||f.teams?.away?.name||'',f.goals?.home,f.goals?.away].join('|');if(seenFixtures.has(key))return false;seenFixtures.add(key);return true;});
+    if(!rows.length){$('h2hResults').innerHTML='<div class="empty">Belum ditemukan riwayat pertemuan untuk kedua tim.</div>';return;}
     const playedRows=rows.filter(f=>f.goals?.home!=null&&f.goals?.away!=null);
     let winsA=0,winsB=0,draws=0;
     playedRows.forEach(f=>{
