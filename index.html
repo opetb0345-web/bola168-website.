@@ -450,15 +450,32 @@ async function load(){
 async function searchH2H(){
   const a=selectedTeams.home?.id,b=selectedTeams.away?.id;
   if(!a||!b){$('h2hResults').innerHTML='<div class="empty error">Pilih kedua tim terlebih dahulu.</div>';return;}
-  if(a===b){$('h2hResults').innerHTML='<div class="empty error">Pilih dua tim yang berbeda.</div>';return;}
+  if(String(a)===String(b)){$('h2hResults').innerHTML='<div class="empty error">Pilih dua tim yang berbeda.</div>';return;}
   $('h2hResults').innerHTML='<div class="empty">Mencari riwayat pertemuan…</div>';
   try{
     const r=await fetch(`/api/football?team1=${encodeURIComponent(a)}&team2=${encodeURIComponent(b)}`);
     const j=await r.json();
     if(!r.ok||j.errors&&Object.keys(j.errors).length)throw new Error(JSON.stringify(j.errors||j));
+    // Deduplicate by match identity, not only fixture.id: providers can return
+    // the same match with different IDs in repeated H2H records.
     const seenFixtures=new Set();
-    const rows=(j.response||[]).filter(f=>{const key=f.fixture?.id||[f.fixture?.date||'',f.teams?.home?.id||f.teams?.home?.name||'',f.teams?.away?.id||f.teams?.away?.name||'',f.goals?.home,f.goals?.away].join('|');if(seenFixtures.has(key))return false;seenFixtures.add(key);return true;});
+    const rows=(j.response||[]).filter(f=>{
+      const home=f.teams?.home||{},away=f.teams?.away||{};
+      const homeKey=String(home.id??home.name??'').trim().toLocaleLowerCase();
+      const awayKey=String(away.id??away.name??'').trim().toLocaleLowerCase();
+      const teams=[homeKey,awayKey].sort();
+      const scoreByTeam={};
+      scoreByTeam[homeKey]=f.goals?.home??'na';
+      scoreByTeam[awayKey]=f.goals?.away??'na';
+      const date=f.fixture?.date?new Date(f.fixture.date).toISOString().slice(0,10):'no-date';
+      const league=String(f.league?.id??f.league?.name??'').trim().toLocaleLowerCase();
+      const key=[date,league,teams[0],teams[1],scoreByTeam[teams[0]],scoreByTeam[teams[1]]].join('|');
+      if(seenFixtures.has(key))return false;
+      seenFixtures.add(key);
+      return true;
+    });
     if(!rows.length){$('h2hResults').innerHTML='<div class="empty">Belum ditemukan riwayat pertemuan untuk kedua tim.</div>';return;}
+    // Always count results from the perspective of the two selected teams.
     const playedRows=rows.filter(f=>f.goals?.home!=null&&f.goals?.away!=null);
     let winsA=0,winsB=0,draws=0;
     playedRows.forEach(f=>{
@@ -476,7 +493,18 @@ async function searchH2H(){
     const teamA=firstA?(String(firstA.teams?.home?.id)===String(a)?firstA.teams.home:firstA.teams.away):{};
     const teamB=firstB?(String(firstB.teams?.home?.id)===String(b)?firstB.teams.home:firstB.teams.away):{};
     const probabilityHtml=total?'<section class="h2h-probability"><div class="h2h-prob-title">📊 PERSENTASE HASIL BERDASARKAN '+total+' PERTEMUAN TERAKHIR</div><div class="h2h-prob-teams"><div class="h2h-prob-team">'+(teamA.logo?'<img src="'+safe(teamA.logo)+'" alt="" onerror="this.style.display=\'none\'">':'')+'<span>'+safe(teamA.name||'Tim 1')+'</span></div><div class="h2h-prob-team">'+(teamB.logo?'<img src="'+safe(teamB.logo)+'" alt="" onerror="this.style.display=\'none\'">':'')+'<span>'+safe(teamB.name||'Tim 2')+'</span></div></div><div class="h2h-prob-labels"><span style="color:#4ade80">MENANG '+pctA+'%</span><span style="color:#facc15">SERI '+pctDraw+'%</span><span style="color:#60a5fa">MENANG '+pctB+'%</span></div><div class="h2h-prob-bar"><span class="h2h-prob-home" style="width:'+pctA+'%"></span><span class="h2h-prob-draw" style="width:'+pctDraw+'%"></span><span class="h2h-prob-away" style="width:'+pctB+'%"></span></div><div class="h2h-prob-note">Statistik dari hasil H2H yang tersedia, bukan prediksi pasti.</div></section>':'<section class="h2h-probability"><div class="h2h-prob-title">📊 PERSENTASE BELUM TERSEDIA</div><div class="h2h-prob-note">Belum ada hasil pertandingan selesai yang cukup untuk dihitung.</div></section>';
-    $('h2hResults').innerHTML=probabilityHtml+rows.map(f=>{const played=f.goals?.home!=null&&f.goals?.away!=null;const date=f.fixture?.date?new Date(f.fixture.date).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}):'Tanggal belum tersedia';const home=f.teams?.home||{};const away=f.teams?.away||{};return `<article class="h2h-match-card"><div class="h2h-match-top"><span class="h2h-league">${safe(f.league?.name||'Head to Head')}</span><span class="h2h-date">${safe(date)}</span></div><div class="h2h-teams"><div class="h2h-side">${home.logo?`<img src="${safe(home.logo)}" alt="" loading="lazy" onerror="this.style.display='none'">`:''}<span class="h2h-name">${safe(home.name||'Tim kandang')}</span></div><div class="h2h-score ${played?'':'pending'}">${played?`${f.goals.home} : ${f.goals.away}`:'VS'}</div><div class="h2h-side">${away.logo?`<img src="${safe(away.logo)}" alt="" loading="lazy" onerror="this.style.display='none'">`:''}<span class="h2h-name">${safe(away.name||'Tim tandang')}</span></div></div><div class="h2h-card-status">${played?'HASIL PERTANDINGAN':'BELUM DIMULAI'}</div></article>`}).join('');
+    const matchCards=rows.map(f=>{
+      const home=f.teams?.home||{},away=f.teams?.away||{};
+      const homeIsTeamA=String(home.id??'')===String(a);
+      const left=homeIsTeamA?home:away;
+      const right=homeIsTeamA?away:home;
+      const leftGoals=homeIsTeamA?f.goals?.home:f.goals?.away;
+      const rightGoals=homeIsTeamA?f.goals?.away:f.goals?.home;
+      const played=leftGoals!=null&&rightGoals!=null;
+      const date=f.fixture?.date?new Date(f.fixture.date).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}):'Tanggal belum tersedia';
+      return `<article class="h2h-match-card"><div class="h2h-match-top"><span class="h2h-league">${safe(f.league?.name||'Head to Head')}</span><span class="h2h-date">${safe(date)}</span></div><div class="h2h-teams"><div class="h2h-side">${left.logo?`<img src="${safe(left.logo)}" alt="" loading="lazy" onerror="this.style.display='none'">`:''}<span class="h2h-name">${safe(left.name||'Tim pertama')}</span></div><div class="h2h-score ${played?'':'pending'}">${played?`${leftGoals} : ${rightGoals}`:'VS'}</div><div class="h2h-side">${right.logo?`<img src="${safe(right.logo)}" alt="" loading="lazy" onerror="this.style.display='none'">`:''}<span class="h2h-name">${safe(right.name||'Tim kedua')}</span></div></div><div class="h2h-card-status">${played?'HASIL PERTANDINGAN':'BELUM DIMULAI'}</div></article>`;
+    }).join('');
+    $('h2hResults').innerHTML=probabilityHtml+matchCards;
   }catch(e){
     $('h2hResults').innerHTML=`<div class="empty error">Gagal mengambil H2H: ${safe(e.message)}<br>Periksa koneksi dan kuota KickoffAPI.</div>`;
   }
