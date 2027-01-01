@@ -447,7 +447,8 @@ async function searchH2H(){
     const r=await fetch(`/api/football?team1=${encodeURIComponent(a)}&team2=${encodeURIComponent(b)}`);
     const j=await r.json();
     if(!r.ok||j.errors&&Object.keys(j.errors).length)throw new Error(JSON.stringify(j.errors||j));
-    const rows=j.response||[];
+    const seenFixtures=new Set();
+    const rows=(j.response||[]).filter(f=>{const key=f.fixture?.id||[f.fixture?.date||'',f.teams?.home?.id||f.teams?.home?.name||'',f.teams?.away?.id||f.teams?.away?.name||'',f.goals?.home,f.goals?.away].join('|');if(seenFixtures.has(key))return false;seenFixtures.add(key);return true;});
     if(!rows.length){$('h2hResults').innerHTML='<div class="empty">Belum ditemukan riwayat pertemuan untuk kedua tim.</div>';return;}
     $('h2hResults').innerHTML=rows.map(f=>{const played=f.goals?.home!=null&&f.goals?.away!=null;const date=f.fixture?.date?new Date(f.fixture.date).toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'}):'Tanggal belum tersedia';const home=f.teams?.home||{};const away=f.teams?.away||{};return `<article class="h2h-match-card"><div class="h2h-match-top"><span class="h2h-league">${safe(f.league?.name||'Head to Head')}</span><span class="h2h-date">${safe(date)}</span></div><div class="h2h-teams"><div class="h2h-side">${home.logo?`<img src="${safe(home.logo)}" alt="" loading="lazy" onerror="this.style.display='none'">`:''}<span class="h2h-name">${safe(home.name||'Tim kandang')}</span></div><div class="h2h-score ${played?'':'pending'}">${played?`${f.goals.home} : ${f.goals.away}`:'VS'}</div><div class="h2h-side">${away.logo?`<img src="${safe(away.logo)}" alt="" loading="lazy" onerror="this.style.display='none'">`:''}<span class="h2h-name">${safe(away.name||'Tim tandang')}</span></div></div><div class="h2h-card-status">${played?'HASIL PERTANDINGAN':'BELUM DIMULAI'}</div></article>`}).join('');
   }catch(e){
