@@ -1,84 +1,106 @@
-// Vercel Serverless Function for API-Football
-// Set API_FOOTBALL_KEY in Vercel Project Settings > Environment Variables.
+// Vercel Serverless Function for KickoffAPI v2.
+// Keep KICKOFF_API_KEY in Vercel Environment Variables; never expose it to the browser.
 module.exports = async (req, res) => {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
-  // Cache each query type to conserve the API daily quota.
+
   const q = req.query || {};
-  const cacheSeconds = q.bigmatch === "1" ? 86400 : q.live === "all" ? 900 : q.teams ? 86400 : q.h2h ? 86400 : q.next ? 86400 : 43200;
+  const isLive = q.live === "all";
+  const isTeams = Boolean(q.teams);
+  const isH2H = Boolean(q.h2h);
+  const cacheSeconds = isTeams || isH2H ? 86400 : isLive ? 120 : q.next ? 900 : 1800;
   res.setHeader("Cache-Control", `public, s-maxage=${cacheSeconds}, stale-while-revalidate=${cacheSeconds * 2}`);
 
-  const key = process.env.API_FOOTBALL_KEY;
+  const key = process.env.KICKOFF_API_KEY;
   if (!key) {
-    return res.status(503).json({ error: "API_FOOTBALL_KEY belum dipasang di Vercel." });
+    return res.status(503).json({ error: "KICKOFF_API_KEY belum dipasang di Vercel." });
   }
 
-  const headers = { "x-apisports-key": key };
+  const API_BASE = "https://api.kickoffapi.com/api/v2";
 
-  async function requestBody(endpoint, params) {
-    const url = new URL("https://v3.football.api-sports.io/" + endpoint);
+  async function requestData(endpoint, params = {}) {
+    const url = new URL(API_BASE + endpoint);
     for (const [name, value] of Object.entries(params)) {
       if (value !== undefined && value !== null && value !== "") {
         url.searchParams.set(name, String(value));
       }
     }
-    const response = await fetch(url, { headers });
-    const body = await response.json();
-    if (!response.ok || (body.errors && Object.keys(body.errors).length)) {
-      const error = new Error("API-Football menolak permintaan.");
-      error.status = response.status || 502;
+
+    const response = await fetch(url, {
+      headers: { "x-api-key": key, "Accept": "application/json" }
+    });
+    const body = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      const error = new Error(body.error || `KickoffAPI menolak permintaan (HTTP ${response.status}).`);
+      error.status = response.status;
+      error.code = body.code;
       throw error;
     }
     return body;
   }
 
-  try {
-    if (q.teams) {
-      const body = await requestBody("teams", { search: String(q.teams).slice(0, 80) });
-      return res.status(200).json(body);
-    }
-
-    if (q.h2h) {
-      const ids = String(q.h2h).split("-");
-      if (ids.length !== 2 || !ids.every(x => /^\d+$/.test(x))) {
-        return res.status(400).json({ error: "Format H2H tidak valid." });
-      }
-      const body = await requestBody("fixtures", { h2h: q.h2h, last: 5 });
-      return res.status(200).json(body);
-    }
-
-    if (q.bigmatch === "1") {
-      const pairs = [
-        { home: 42, away: 165 }, { home: 50, away: 492 },
-        { home: 327, away: 755 }, { home: 541, away: 197 },
-        { home: 560, away: 543 }, { home: 895, away: 553 },
-        { home: 209, away: 212 }
-      ];
-      const fixtureLists = await Promise.all(pairs.map(pair =>
-        requestBody("fixtures", { team: pair.home, next: 20 })
-      ));
-      const results = await Promise.all(pairs.map(async (pair, index) => {
-        const fixture = (fixtureLists[index].response || []).find(item =>
-          item.teams?.home?.id === pair.home && item.teams?.away?.id === pair.away
-        );
-        if (!fixture) return { ...pair, available: false, reason: "Belum ditemukan jadwal resmi untuk pasangan ini." };
-        try {
-          const predictionBody = await requestBody("predictions", { fixture: fixture.fixture.id });
-          const prediction = predictionBody.response?.[0];
-          const percent = prediction?.predictions?.percent;
-          if (!percent?.home || !percent?.draw || !percent?.away) {
-            return { ...pair, available: false, fixture: fixture.fixture, teams: fixture.teams, league: fixture.league, reason: "Data persentase belum tersedia dari API." };
-          }
-          return { ...pair, available: true, fixture: fixture.fixture, teams: fixture.teams, league: fixture.league, percent };
-        } catch (error) {
-          return { ...pair, available: false, fixture: fixture.fixture, teams: fixture.teams, league: fixture.league, reason: "Prediksi belum tersedia dari API." };
+  function normalizeFixture(item) {
+    const home = item.home || item.homeTeam || {};
+    const away = item.away || item.awayTeam || {};
+    const score = item.score || {};
+    const status = item.status || {};
+    return {
+      fixture: {
+        id: item.id,
+        date: item.date || null,
+        timestamp: item.date ? Math.floor(new Date(item.date).getTime() / 1000) : null,
+        status: {
+          long: status.long || status.short || "",
+          short: status.short || "NS",
+          elapsed: status.elapsed ?? item.elapsed ?? null
         }
-      }));
-      return res.status(200).json({ get: "bigmatch-predictions", results: results.length, response: results });
+      },
+      league: item.league || {},
+      teams: {
+        home: { id: home.id, name: home.name || "Home", logo: home.logo || null },
+        away: { id: away.id, name: away.name || "Away", logo: away.logo || null }
+      },
+      goals: {
+        home: score.home ?? item.goalsHome ?? null,
+        away: score.away ?? item.goalsAway ?? null
+      },
+      score: score
+    };
+  }
+
+  try {
+    // The existing browser expects the legacy response envelope. Normalize
+    // KickoffAPI v2 rows here so index.html does not need to be changed.
+    if (isTeams) {
+      const term = String(q.teams).trim().slice(0, 80).toLocaleLowerCase();
+      if (term.length < 2) return res.status(200).json({ results: 0, response: [] });
+
+      // v2 /teams supports pagination but not a name-search parameter.
+      // Fetch one cached catalogue page, then filter locally.
+      const body = await requestData("/teams", { limit: 2000 });
+      const teams = (body.data || [])
+        .filter(team => String(team.name || "").toLocaleLowerCase().includes(term))
+        .slice(0, 12)
+        .map(team => ({
+          team: { id: team.id, name: team.name, country: team.country || "" }
+        }));
+      return res.status(200).json({ results: teams.length, response: teams });
     }
 
-    if (q.live === "all") {
-      const body = await requestBody("fixtures", { live: "all" });
-      return res.status(200).json(body);
+    if (isH2H) {
+      const ids = String(q.h2h).split("-");
+      if (ids.length !== 2 || !ids.every(id => /^tm_[A-Za-z0-9]+$/.test(id))) {
+        return res.status(400).json({ error: "Format H2H tidak valid. Pilih kedua klub dari hasil pencarian." });
+      }
+      const body = await requestData("/headtohead", { h2h: q.h2h, limit: 5 });
+      const rows = (body.data || []).map(normalizeFixture);
+      return res.status(200).json({ results: rows.length, response: rows });
+    }
+
+    if (isLive) {
+      const body = await requestData("/fixtures", { live: "all", limit: 200 });
+      const rows = (body.data || []).map(normalizeFixture);
+      return res.status(200).json({ results: rows.length, response: rows, meta: body.meta || {} });
     }
 
     if (q.next) {
@@ -86,19 +108,19 @@ module.exports = async (req, res) => {
         timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit"
       }).format(new Date());
       const start = new Date(jakartaDate + "T00:00:00Z");
-      const dates = [];
-      for (let i = 1; i <= 3; i++) {
-        const date = new Date(start);
-        date.setUTCDate(date.getUTCDate() + i);
-        dates.push(date.toISOString().slice(0, 10));
-      }
-      const results = await Promise.all(dates.map(date => requestBody("fixtures", { date })));
-      const matches = results.flatMap(item => item.response || []).filter(match =>
-        match.fixture && ["NS", "TBD"].includes(match.fixture.status.short)
-      );
-      return res.status(200).json({
-        get: "fixtures", parameters: { dates }, results: matches.length, response: matches
+      const from = new Date(start);
+      from.setUTCDate(from.getUTCDate() + 1);
+      const to = new Date(start);
+      to.setUTCDate(to.getUTCDate() + 3);
+      const body = await requestData("/fixtures", {
+        from: from.toISOString().slice(0, 10),
+        to: to.toISOString().slice(0, 10),
+        limit: 200
       });
+      const rows = (body.data || [])
+        .filter(item => ["NS", "TBD"].includes(item.status?.short))
+        .map(normalizeFixture);
+      return res.status(200).json({ get: "fixtures", results: rows.length, response: rows });
     }
 
     const date = /^\d{4}-\d{2}-\d{2}$/.test(String(q.date || ""))
@@ -106,11 +128,15 @@ module.exports = async (req, res) => {
       : new Intl.DateTimeFormat("en-CA", {
           timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit"
         }).format(new Date());
-    const body = await requestBody("fixtures", { date });
-    return res.status(200).json(body);
+    const body = await requestData("/fixtures", { date, limit: 200 });
+    const rows = (body.data || []).map(normalizeFixture);
+    return res.status(200).json({ results: rows.length, response: rows, meta: body.meta || {} });
   } catch (error) {
-    console.error("BOLA168 football API:", error.message);
-    return res.status(error.status && error.status >= 400 && error.status < 600 ? error.status : 502)
-      .json({ error: "Gagal mengambil data pertandingan. Periksa kuota dan konfigurasi API-Football." });
+    console.error("SPORT168 KickoffAPI error:", error.message, error.code || "");
+    const status = error.status && error.status >= 400 && error.status < 600 ? error.status : 502;
+    return res.status(status).json({
+      error: error.message || "Gagal mengambil data pertandingan dari KickoffAPI.",
+      code: error.code || undefined
+    });
   }
 };
