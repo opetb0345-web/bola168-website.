@@ -95,7 +95,7 @@ module.exports = async (req, res) => {
 
     if (isH2H) {
       const ids = String(q.h2h).split("-");
-      if (ids.length !== 2 || !ids.every(id => /^tm_[A-Za-z0-9]+$/.test(id))) {
+      if (ids.length !== 2 || !ids.every(id => /^(?:tm_[A-Za-z0-9]+|\\d+)$/.test(id))) {
         return res.status(400).json({ error: "Format H2H tidak valid. Pilih kedua klub dari hasil pencarian." });
       }
       const body = await requestData("/headtohead", { h2h: q.h2h, limit: 5 });
